@@ -39,6 +39,7 @@ h1 svg{flex:none}
   <span class="sp"></span>
   <label class="btn" style="display:inline-flex;align-items:center">Open PDF<input id="file" type="file" accept="application/pdf,.pdf" hidden></label>
   <label class="chk" title="Flattens each page you erased on into a picture, so erased text and images are really gone, not just covered. Pages with no erase stay untouched."><input type="checkbox" id="flat" checked>Remove erased content permanently</label>
+  <select class="btn" id="exp" disabled aria-label="Export or convert"><option value="">Convert / Print…</option><option value="docx">Word (.docx) — exact look</option><option value="print">Print</option><option value="png">Page images (PNG, zipped)</option><option value="txt">Plain text (.txt)</option></select>
   <button class="btn pri" id="save" disabled>Save edited PDF</button>
 </header>
 
@@ -125,6 +126,7 @@ body[data-tool=select] .it,body[data-tool=edit] .it.text{cursor:move}
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
 {
 const $=s=>document.querySelector(s);
@@ -160,7 +162,7 @@ async function openBytes(bytes,name){
     stage.innerHTML='<p class="empty">This file could not be opened. '+(e&&e.name==='PasswordException'?'It is password-protected; remove the password and try again.':'It may be damaged or not a PDF.')+'</p>';
     return}
   items=[];hist=[];sel=null;pages=[];stage.innerHTML='';
-  $('#fname').textContent=name;$('#save').disabled=false;
+  $('#fname').textContent=name;$('#save').disabled=false;$('#exp').disabled=false;
   for(let i=0;i<pdf.numPages;i++){
     const page=await pdf.getPage(i+1),vp1=page.getViewport({scale:1});
     const wrap=document.createElement('div');wrap.className='pg';
@@ -387,11 +389,11 @@ $('#file').onchange=e=>{openFile(e.target.files[0]);e.target.value=''};
 stage.addEventListener('drop',e=>openFile(e.dataTransfer.files[0]));
 
 /* ---------- saving ---------- */
-async function build(){
+async function build(flatOverride){
   const {PDFDocument,StandardFonts,degrees}=PDFLib;
   const doc=await PDFDocument.load(srcBytes.slice(),{ignoreEncryption:true});
   const fonts={};let swapped=0;
-  const flatSet=new Set($('#flat').checked?items.filter(i=>i.kind==='erase').map(i=>i.page):[]);
+  const flatSet=new Set((flatOverride===undefined?$('#flat').checked:flatOverride)?items.filter(i=>i.kind==='erase').map(i=>i.page):[]);
   const jpgs={};
   for(const pi of flatSet){
     const P=pages[pi],sc=3,vp=P.page.getViewport({scale:sc}),c=document.createElement('canvas');
@@ -455,6 +457,73 @@ $('#save').onclick=async()=>{
   finally{btn.disabled=false;btn.textContent='Save edited PDF'}
 };
 
+/* ---------- converting / printing ---------- */
+const baseName=()=>fileName.replace(/\.pdf$/i,'');
+function saveBlob(blob,name){const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000)}
+async function renderEdited(scale,type,q){
+  const {bytes}=await build(false);
+  const d=await pdfjsLib.getDocument({data:bytes}).promise,out=[];
+  for(let i=1;i<=d.numPages;i++){
+    const pg=await d.getPage(i),v1=pg.getViewport({scale:1}),vp=pg.getViewport({scale}),c=document.createElement('canvas');
+    c.width=Math.round(vp.width);c.height=Math.round(vp.height);
+    const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);
+    await pg.render({canvasContext:g,viewport:vp}).promise;
+    const blob=await new Promise(r=>c.toBlob(r,type,q));
+    out.push({w:v1.width,h:v1.height,data:new Uint8Array(await blob.arrayBuffer())});c.width=c.height=0;
+  }
+  return {pages:out,bytes};
+}
+function docxBlob(pgs){
+  const X='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',E=12700;
+  const z=new JSZip();
+  z.file('[Content_Types].xml',X+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpg" ContentType="image/jpeg"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+  z.file('_rels/.rels',X+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
+  let rels='',body='';
+  pgs.forEach((p,i)=>{
+    const n=i+1,cx=Math.round(p.w*E),cy=Math.round(p.h*E);
+    z.file('word/media/page'+n+'.jpg',p.data);
+    rels+=`<Relationship Id="rId${n}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/page${n}.jpg"/>`;
+    const sect=`<w:sectPr><w:pgSz w:w="${Math.round(p.w*20)}" w:h="${Math.round(p.h*20)}"/><w:pgMar w:top="0" w:right="0" w:bottom="0" w:left="0" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr>`;
+    const pic=`<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="${n}" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="${n}" name="Page ${n}"/><wp:cNvGraphicFramePr/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${n}" name="page${n}.jpg"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rId${n}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>`;
+    const para=`<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/>${i<pgs.length-1?sect:''}</w:pPr>${pic}</w:p>`;
+    body+=para+(i===pgs.length-1?sect:'');
+  });
+  z.file('word/_rels/document.xml.rels',X+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+rels+'</Relationships>');
+  z.file('word/document.xml',X+'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>'+body+'</w:body></w:document>');
+  return z.generateAsync({type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',compression:'STORE'});
+}
+function plainText(){
+  const out=[];
+  pages.forEach(P=>{
+    const er=items.filter(i=>i.kind==='erase'&&i.page===P.i);
+    const rows=P.runs.filter(r=>{const cx=r.x+r.w/2,cy=r.y+r.h/2;return !er.some(c=>cx>=c.x&&cx<=c.x+c.w&&cy>=c.y&&cy<=c.y+c.h)}).map(r=>({x:r.x,y:r.base,s:r.str,e:r.x+r.w,z:r.size}));
+    items.filter(i=>i.kind==='text'&&i.page===P.i).forEach(t=>t.text.split('\n').forEach((l,k)=>rows.push({x:t.x,y:t.y+(k*1.2+.9)*t.size,s:l})));
+    rows.sort((a,b)=>a.y-b.y||a.x-b.x);
+    const lines=[];rows.forEach(r=>{const L=lines[lines.length-1];if(L&&Math.abs(L.y-r.y)<3){L.parts.push(r)}else lines.push({y:r.y,parts:[r]})});
+    out.push(lines.map(L=>L.parts.sort((a,b)=>a.x-b.x).map((p,k,ar)=>(k&&p.e!==undefined&&ar[k-1].e!==undefined&&p.x-ar[k-1].e>.15*(p.z||12)&&!/^\s/.test(p.s)&&!/\s$/.test(ar[k-1].s)?' ':'')+p.s).join('')).join('\n'));
+  });
+  return out.join('\n\n--- page break ---\n\n');
+}
+$('#exp').onchange=async e=>{
+  const v=e.target.value;e.target.value='';if(!v||!srcBytes)return;
+  if(document.activeElement&&document.activeElement.isContentEditable)document.activeElement.blur();
+  let win=null;if(v==='print')win=window.open('','_blank');
+  const sel=$('#exp'),btn=$('#save');sel.disabled=btn.disabled=true;
+  try{
+    toast('Preparing… large documents can take a moment.',60000);
+    if(v==='docx'){const {pages:pg}=await renderEdited(2.5,'image/jpeg',.92);saveBlob(await docxBlob(pg),baseName()+'.docx');toast('Saved '+baseName()+'.docx. Each page keeps its exact look; text inside is not editable in Word.',6000)}
+    else if(v==='png'){const {pages:pg}=await renderEdited(2.5,'image/png');const z=new JSZip();pg.forEach((p,i)=>z.file(baseName()+' - page '+String(i+1).padStart(2,'0')+'.png',p.data));saveBlob(await z.generateAsync({type:'blob',compression:'STORE'}),baseName()+' (pages).zip');toast('Downloaded one PNG per page in a zip.',4500)}
+    else if(v==='txt'){saveBlob(new Blob([plainText()],{type:'text/plain;charset=utf-8'}),baseName()+'.txt');toast('Downloaded plain text (reading order is approximate).',4500)}
+    else if(v==='print'){
+      const {bytes}=await build(false),u=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
+      if(win){win.location=u;toast('Opened the edited PDF in a new tab. Press Ctrl/Cmd+P there to print.',6000)}
+      else{saveBlob(new Blob([bytes],{type:'application/pdf'}),baseName()+' (edited).pdf');toast('Pop-up blocked, so the edited PDF was downloaded instead. Open it and print.',6000)}
+      setTimeout(()=>URL.revokeObjectURL(u),600000);
+    }
+  }catch(err){if(win)win.close();toast('Could not convert: '+((err&&err.message)||'unknown error'),5000)}
+  finally{sel.disabled=btn.disabled=false}
+};
+
 /* ---------- sample document so the tool opens mid-use ---------- */
 async function sampleDoc(){
   const {PDFDocument,StandardFonts,rgb}=PDFLib;
@@ -476,7 +545,7 @@ async function sampleDoc(){
 }
 setTool('select');syncControls();
 (async()=>{
-  if(!window.pdfjsLib||!window.PDFLib){stage.innerHTML='<p class="empty">The PDF libraries could not load. Check your connection and reload.</p>';return}
+  if(!window.pdfjsLib||!window.PDFLib||!window.JSZip){stage.innerHTML='<p class="empty">The PDF libraries could not load. Check your connection and reload.</p>';return}
   pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
   await openBytes(await sampleDoc(),'Sample document.pdf');
   $('#fname').textContent='Sample document — open your own PDF to start';
