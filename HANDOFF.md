@@ -86,8 +86,7 @@ This is already implemented in `index.html` (search for `$('#save').onclick`). T
 - Select (V): drag to move. The red dot resizes a patch. Double-click text to edit it.
 - Erase area (R)
 - Erase image (I)
-- Edit text (E)
-- Add text (T)
+- Edit text (E): click existing text to replace it, click empty space to add new text, drag text to move it. Text is always drawn above erase patches.
 - Del deletes the selection, Ctrl/Cmd+Z undoes, Esc deselects.
 
 ## Acceptance checks
@@ -105,7 +104,7 @@ Run these on the deployed site in desktop Chrome, then in Firefox or Safari.
 
 ## Known limits (tell the user; don't "fix" without asking)
 
-- **Erasing covers but doesn't delete.** The covered text or image is still inside the file. This is not redaction. A possible future feature is a secure mode that flattens each page to an image.
+- **Erasing and flattening.** With "Remove erased content permanently" ticked (default), every page that has an erase patch is flattened to a 3x JPEG on save, so erased text and images are truly removed. Those pages lose selectable text and links. Untick it to keep pages as vector, where erase only covers content.
 - **Fonts:** new text uses only the 14 standard PDF fonts (Latin-1 characters only). A possible future feature is uploading a custom TTF or OTF file, using `@pdf-lib/fontkit` and `doc.embedFont(bytes)`.
 - **Edit text** skips rotated pages and slanted text. Erase and Add text still work there.
 - Files with a password have to be unlocked first.

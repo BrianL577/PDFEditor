@@ -29,6 +29,8 @@ h1 svg{flex:none}
 .btn:hover{border-color:var(--mute)}
 .btn.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
 .btn:disabled{opacity:.45;cursor:default}
+.chk{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--mute);white-space:nowrap}
+.chk input{width:16px;height:16px;accent-color:var(--acc)}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 </style>
 <header>
@@ -36,6 +38,7 @@ h1 svg{flex:none}
   <span id="fname"></span>
   <span class="sp"></span>
   <label class="btn" style="display:inline-flex;align-items:center">Open PDF<input id="file" type="file" accept="application/pdf,.pdf" hidden></label>
+  <label class="chk" title="Flattens each page you erased on into a picture, so erased text and images are really gone, not just covered. Pages with no erase stay untouched."><input type="checkbox" id="flat" checked>Remove erased content permanently</label>
   <button class="btn pri" id="save" disabled>Save edited PDF</button>
 </header>
 
@@ -60,8 +63,7 @@ h1 svg{flex:none}
     <button data-t="select" aria-pressed="true" title="Select and move (V)">Select</button>
     <button data-t="erase" title="Drag to erase an area (R)">Erase area</button>
     <button data-t="image" title="Click an image to erase it (I)">Erase image</button>
-    <button data-t="edit" title="Click existing text to replace it (E)">Edit text</button>
-    <button data-t="text" title="Click to add text (T)">Add text</button>
+    <button data-t="edit" title="Click text to edit it, click empty space to add text, drag text to move it (E)">Edit text</button>
   </div>
   <div class="grp" aria-label="Text style">
     <span>Text</span>
@@ -101,12 +103,14 @@ body[data-tool=image] .tg.img:hover{background:var(--accs)}
 body[data-tool=edit] .tg.run{display:block;cursor:text;border-radius:2px}
 body[data-tool=edit] .tg.run:hover{background:var(--accs);outline:1px solid var(--acc)}
 body[data-tool=erase] .ov{cursor:crosshair}
-body[data-tool=text] .ov{cursor:text}
+body[data-tool=edit] .ov{cursor:text}
+.it.erase{z-index:1}.tg{z-index:2}.it.text{z-index:3}.band{z-index:4}
 .it{position:absolute}
-body:not([data-tool=select]):not([data-tool=text]) .it{pointer-events:none}
-body[data-tool=select] .it{cursor:move}
+body:not([data-tool=select]):not([data-tool=edit]) .it,body[data-tool=edit] .it.erase{pointer-events:none}
+body[data-tool=select] .it,body[data-tool=edit] .it.text{cursor:move}
 .it.text{white-space:pre;line-height:1.2;min-width:6px;min-height:1.2em;outline:none}
-.it.text.editing{cursor:text;box-shadow:0 0 0 1px var(--acc);background:rgba(255,255,255,.35)}
+.it.text.editing,body[data-tool] .it.text.editing{cursor:text}
+.it.text.editing{box-shadow:0 0 0 1px var(--acc);background:rgba(255,255,255,.35)}
 .it.sel{outline:1.5px dashed var(--acc);outline-offset:1px}
 .it .h{position:absolute;right:-7px;bottom:-7px;width:14px;height:14px;border-radius:50%;background:var(--acc);border:2px solid #fff;cursor:nwse-resize;display:none}
 .it.sel .h{display:block}
@@ -127,7 +131,7 @@ const $=s=>document.querySelector(s);
 const stage=$('#stage'),hintEl=$('#hint'),toastEl=$('#toast');
 const FAM={Helvetica:'Helvetica, Arial, sans-serif',Times:'"Times New Roman", Times, serif',Courier:'"Courier New", Courier, monospace'};
 const STD={Helvetica:['Helvetica','HelveticaBold','HelveticaOblique','HelveticaBoldOblique'],Times:['TimesRoman','TimesRomanBold','TimesRomanItalic','TimesRomanBoldItalic'],Courier:['Courier','CourierBold','CourierOblique','CourierBoldOblique']};
-const HINTS={select:'<b>Select</b> — drag edits to move them, drag the red dot to resize a patch, double-click text to retype it.',erase:'<b>Erase area</b> — drag a box over anything. The patch matches the surrounding background unless you pick a fill.',image:'<b>Erase image</b> — every embedded image is outlined. Click one to cover it exactly.',edit:'<b>Edit text</b> — click a line of existing text. It is erased and replaced by an editable copy in the closest matching font, size and colour.',text:'<b>Add text</b> — click where the text should start, then type. Enter starts a new line.'};
+const HINTS={select:'<b>Select</b> — drag edits to move them, drag the red dot to resize a patch, double-click text to retype it.',erase:'<b>Erase area</b> — drag a box over anything. The patch matches the surrounding background unless you pick a fill.',image:'<b>Erase image</b> — every embedded image is outlined. Click one to cover it exactly.',edit:'<b>Edit text</b> — click existing text to replace it with an editable copy, or click empty space to add new text. Drag any text to move it. Text always sits above erased patches.'};
 let srcBytes=null,fileName='',pdf=null,pages=[],items=[],hist=[],sel=null,tool='select',S=1,fitMode=true,editing=null,nextId=1,renderToken=0;
 const dpr=Math.min(window.devicePixelRatio||1,2);
 const def={font:'Helvetica',size:12,color:'#111111',bold:false,italic:false};
@@ -251,7 +255,8 @@ function drawOverlay(P){
   const used=new Set(items.filter(i=>i.src).map(i=>i.src));
   const box=(el,r)=>{el.style.left=r.x*S+'px';el.style.top=r.y*S+'px';el.style.width=r.w*S+'px';el.style.height=r.h*S+'px'};
   P.imgs.forEach((r,n)=>{const t=document.createElement('div');t.className='tg img';t.dataset.n=n;t.title='Erase this image';box(t,r);ov.appendChild(t)});
-  P.runs.forEach((r,n)=>{if(used.has(r.key))return;const t=document.createElement('div');t.className='tg run';t.dataset.n=n;box(t,r);ov.appendChild(t)});
+  const cover=items.filter(i=>i.kind==='erase'&&i.page===P.i);
+  P.runs.forEach((r,n)=>{if(used.has(r.key))return;const cx=r.x+r.w/2,cy=r.y+r.h/2;if(cover.some(c=>cx>=c.x&&cx<=c.x+c.w&&cy>=c.y&&cy<=c.y+c.h))return;const t=document.createElement('div');t.className='tg run';t.dataset.n=n;box(t,r);ov.appendChild(t)});
   items.filter(i=>i.page===P.i).sort((a,b)=>(a.kind==='text')-(b.kind==='text')).forEach(it=>{
     const el=document.createElement('div');el.className='it '+it.kind+(it.id===sel?' sel':'');el.dataset.id=it.id;
     el.style.left=it.x*S+'px';el.style.top=it.y*S+'px';
@@ -299,11 +304,10 @@ stage.addEventListener('pointerdown',e=>{
   const P=pages[+ov.dataset.p],R=ov.getBoundingClientRect();
   const px=(e.clientX-R.left)/S,py=(e.clientY-R.top)/S;
   const itd=e.target.closest('.it');
-  if(itd&&(tool==='select'||tool==='text')){
+  if(itd&&(tool==='select'||tool==='edit')){
     if(itd.isContentEditable)return;
     const it=byId(+itd.dataset.id);if(!it)return;
     e.preventDefault();
-    if(tool==='text'&&it.kind==='text'){startEdit(it);return}
     select(it.id);
     const el=elOf(it.id),before=snap(),sx=e.clientX,sy=e.clientY,ox=it.x,oy=it.y,ow=it.w,oh=it.h,rs=e.target.classList.contains('h');
     let moved=false;ov.setPointerCapture(e.pointerId);
@@ -311,7 +315,7 @@ stage.addEventListener('pointerdown',e=>{
       if(rs){it.w=Math.max(2,ow+dx);it.h=Math.max(2,oh+dy);el.style.width=it.w*S+'px';el.style.height=it.h*S+'px'}
       else{it.x=ox+dx;it.y=oy+dy;el.style.left=it.x*S+'px';el.style.top=it.y*S+'px'}};
     const up=()=>{ov.removeEventListener('pointermove',mv);ov.removeEventListener('pointerup',up);ov.removeEventListener('pointercancel',up);
-      if(moved){hist.push(before);if(rs&&it.fillMode==='auto'){}}};
+      if(moved)hist.push(before);else if(tool==='edit'&&it.kind==='text')startEdit(it)};
     ov.addEventListener('pointermove',mv);ov.addEventListener('pointerup',up);ov.addEventListener('pointercancel',up);
     return;
   }
@@ -332,18 +336,14 @@ stage.addEventListener('pointerdown',e=>{
     toast('Image covered. Undo with Ctrl+Z.');return;
   }
   if(tool==='edit'){
-    const tg=e.target.closest('.tg.run');if(!tg)return;e.preventDefault();
+    const tg=e.target.closest('.tg.run');e.preventDefault();
+    if(!tg){push();const nt={id:nextId++,page:P.i,kind:'text',x:px,y:py-def.size*.6,text:'',...def};items.push(nt);drawOverlay(P);startEdit(nt,true);return}
     const run=P.runs[+tg.dataset.n],r={x:run.x-1,y:run.y-1,w:run.w+2,h:run.h+2},smp=sample(P,run);
     push();
     const fm=$('#fill').value;
     items.push({id:nextId++,page:P.i,kind:'erase',...r,fillMode:fm,fill:fm==='auto'?smp.bg:fillFor(P,r),src:run.key});
     const size=Math.round(run.size*10)/10,k=baseK(run.font,run.bold,run.italic);
     const it={id:nextId++,page:P.i,kind:'text',x:run.x,y:run.base-k*size,text:run.str,size,font:run.font,bold:run.bold,italic:run.italic,color:smp.ink};
-    items.push(it);drawOverlay(P);startEdit(it,true);return;
-  }
-  if(tool==='text'){
-    e.preventDefault();push();
-    const it={id:nextId++,page:P.i,kind:'text',x:px,y:py-def.size*.6,text:'',...def};
     items.push(it);drawOverlay(P);startEdit(it,true);return;
   }
   if(tool==='select')select(null);
@@ -375,7 +375,7 @@ document.addEventListener('keydown',e=>{
   if(e.ctrlKey||e.metaKey||e.altKey)return;
   if(e.key==='Delete'||e.key==='Backspace'){if(sel!=null){e.preventDefault();del()}return}
   if(e.key==='Escape'){select(null);return}
-  const m={v:'select',r:'erase',i:'image',e:'edit',t:'text'}[e.key.toLowerCase()];if(m)setTool(m);
+  const m={v:'select',r:'erase',i:'image',e:'edit'}[e.key.toLowerCase()];if(m)setTool(m);
 });
 
 /* ---------- opening files ---------- */
@@ -390,12 +390,30 @@ stage.addEventListener('drop',e=>openFile(e.dataTransfer.files[0]));
 async function build(){
   const {PDFDocument,StandardFonts,degrees}=PDFLib;
   const doc=await PDFDocument.load(srcBytes.slice(),{ignoreEncryption:true});
-  const dp=doc.getPages(),fonts={};let swapped=0;
+  const fonts={};let swapped=0;
+  const flatSet=new Set($('#flat').checked?items.filter(i=>i.kind==='erase').map(i=>i.page):[]);
+  const jpgs={};
+  for(const pi of flatSet){
+    const P=pages[pi],sc=3,vp=P.page.getViewport({scale:sc}),c=document.createElement('canvas');
+    c.width=Math.round(vp.width);c.height=Math.round(vp.height);
+    const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);
+    await P.page.render({canvasContext:g,viewport:vp}).promise;
+    items.filter(i=>i.page===pi&&i.kind==='erase').forEach(i=>{g.fillStyle=i.fill;g.fillRect(i.x*sc,i.y*sc,i.w*sc,i.h*sc)});
+    const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.9));
+    jpgs[pi]=new Uint8Array(await blob.arrayBuffer());c.width=c.height=0;
+  }
+  for(const pi of flatSet){
+    const {width:w,height:h}=pages[pi].vp1;
+    doc.insertPage(pi,[w,h]);doc.removePage(pi+1);
+    doc.getPage(pi).drawImage(await doc.embedJpg(jpgs[pi]),{x:0,y:0,width:w,height:h});
+  }
+  const dp=doc.getPages();
   const getFont=async(f,b,i)=>{const n=STD[f][(b?1:0)+(i?2:0)];return fonts[n]||(fonts[n]=await doc.embedFont(StandardFonts[n]))};
   const order=[...items].sort((a,b)=>(a.kind==='text')-(b.kind==='text'));
   for(const it of order){
-    const P=pages[it.page],pg=dp[it.page],cv=(x,y)=>P.vp1.convertToPdfPoint(x,y);
+    const P=pages[it.page],pg=dp[it.page],flat=flatSet.has(it.page),cv=flat?(x,y)=>[x,P.vp1.height-y]:(x,y)=>P.vp1.convertToPdfPoint(x,y);
     if(it.kind==='erase'){
+      if(flat)continue;
       const c=[cv(it.x,it.y),cv(it.x+it.w,it.y),cv(it.x,it.y+it.h),cv(it.x+it.w,it.y+it.h)],xs=c.map(p=>p[0]),ys=c.map(p=>p[1]);
       pg.drawRectangle({x:Math.min(...xs),y:Math.min(...ys),width:Math.max(...xs)-Math.min(...xs),height:Math.max(...ys)-Math.min(...ys),color:rgbOf(it.fill),borderWidth:0});
     }else{
@@ -409,7 +427,7 @@ async function build(){
       });
     }
   }
-  return{bytes:await doc.save(),swapped};
+  return{bytes:await doc.save(),swapped,flat:flatSet.size};
 }
 $('#save').onclick=async()=>{
   if(document.activeElement&&document.activeElement.isContentEditable)document.activeElement.blur();
@@ -423,9 +441,9 @@ $('#save').onclick=async()=>{
   }
   btn.disabled=true;btn.textContent='Preparing…';
   try{
-    const {bytes,swapped}=await build();
+    const {bytes,swapped,flat}=await build();
     const blob=new Blob([bytes],{type:'application/pdf'});
-    const note=swapped?` ${swapped} character(s) outside the standard fonts were replaced with “?”.`:'';
+    const note=(flat?` ${flat} page(s) flattened so erased content is permanently removed.`:'')+(swapped?` ${swapped} character(s) outside the standard fonts were replaced with “?”.`:'');
     if(handle){
       const w=await handle.createWritable();await w.write(blob);await w.close();
       toast('Saved '+handle.name+'.'+note,4500);
