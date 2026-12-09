@@ -108,14 +108,16 @@ Run these on the deployed site in desktop Chrome, then in Firefox or Safari.
 - **Edit text** skips rotated pages and slanted text. Erase and Add text still work there.
 - Files with a password have to be unlocked first.
 
-## Convert / Print (dropdown in the header)
+## File type and Save
 
-- **Word (.docx), exact look:** each page of the *edited* PDF is rendered to a 2.5x JPEG and placed full-page behind an empty paragraph, one Word section per page at the PDF's page size. Layout is identical, but the text is part of the picture and not editable in Word. A truly editable, layout-perfect PDF-to-Word conversion is not possible in a browser-only app; use Word's own "Open PDF" or a server-side converter for that.
-- **Print:** opens the edited PDF in a new tab for the browser's own print dialog.
+The header has a file-type dropdown (default **PDF**) next to a single **Save** button. Choosing a type only selects it; nothing downloads until Save is clicked.
+
+- **PDF:** the edited PDF (Save As dialog in Chrome/Edge/Opera, normal download elsewhere).
+- **Word (.docx), exact look:** each page of the edited PDF is rendered to a 2.5x JPEG placed full-page behind an empty paragraph, one Word section per page. Layout is identical, but the text is part of the picture and not editable in Word.
 - **Page images:** one PNG per page, zipped.
-- **Plain text:** text of the document minus erased runs, plus edited/added text. Reading order is approximate.
+- **Plain text:** document text minus erased runs, plus edited/added text. Reading order is approximate.
 - Needs JSZip 3.10.1 from cdnjs (pinned, like the other libraries).
 
 ## Start screen and saved session
 
-The app opens blank. The last PDF and its edits are saved automatically in the browser's IndexedDB (key `last` in database `pdf-touchup`) and reopened on the next visit. "Close" clears it. Nothing leaves the browser. The undo history is not restored.
+The app opens blank. The last PDF and its edits are saved automatically in the browser's IndexedDB (key `last` in database `pdf-touchup`) and reopened on the next visit. Nothing leaves the browser. The undo history is not restored.

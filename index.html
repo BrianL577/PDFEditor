@@ -67,9 +67,8 @@ select.btn{padding:0 10px;appearance:auto}
   <span class="sp"></span>
   <button class="btn" id="openbtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>Open PDF</button>
   <input id="file" type="file" accept="application/pdf,.pdf" hidden>
-  <select class="btn" id="exp" disabled aria-label="Convert or print"><option value="">Convert / Print…</option><option value="docx">Word (.docx), exact look</option><option value="print">Print</option><option value="png">Page images (PNG, zipped)</option><option value="txt">Plain text (.txt)</option></select>
-  <button class="btn ghost" id="close" disabled title="Close this PDF and forget the saved copy on this device"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>Close</button>
-  <button class="btn pri" id="save" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg><span>Save edited PDF</span></button>
+  <select class="btn" id="exp" disabled aria-label="File type to save as"><option value="pdf" selected>PDF (.pdf)</option><option value="docx">Word (.docx), exact look</option><option value="png">Page images (PNG, zipped)</option><option value="txt">Plain text (.txt)</option></select>
+  <button class="btn pri" id="save" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg><span>Save</span></button>
 </header>
 
 <div class="tools" role="toolbar" aria-label="Editing tools">
@@ -190,15 +189,10 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)flush()});
 function showEmpty(msg){
   stage.innerHTML=`<div class="empty"><svg class="big" viewBox="0 0 48 48" aria-hidden="true"><path d="M12 5h17l9 9v29H12z"/><path d="M29 5v9h9M19 26h14M19 33h9"/></svg><h2>${msg||'Open a PDF to start'}</h2><p>Erase, retype and add text, then save or convert. Drop a file here or choose one.</p><button class="btn pri" data-open>Open a PDF</button><small>Your file never leaves this browser. Your last session is kept here so you can pick up where you left off.</small></div>`;
   $('#fname').textContent='';$('#saved').classList.remove('on');
-  ['#save','#exp','#close'].forEach(q=>$(q).disabled=true);
+  ['#save','#exp'].forEach(q=>$(q).disabled=true);
 }
 stage.addEventListener('click',e=>{if(e.target.closest('[data-open]'))$('#file').click()});
 $('#openbtn').onclick=()=>$('#file').click();
-$('#close').onclick=async()=>{
-  if(items.length&&!confirm('Close this PDF? Edits you have not saved will be lost.'))return;
-  await DB.clear();srcBytes=null;pdf=null;pages=[];items=[];hist=[];sel=null;renderToken++;fileName='';
-  showEmpty();
-};
 
 /* ---------- loading ---------- */
 async function openBytes(bytes,name,restore){
@@ -211,7 +205,7 @@ async function openBytes(bytes,name,restore){
     showEmpty('This file could not be opened. '+(e&&e.name==='PasswordException'?'It is password-protected; remove the password and try again.':'It may be damaged or not a PDF.'));
     return}
   items=restore&&restore.items||[];nextId=restore&&restore.nextId||nextId;hist=[];sel=null;pages=[];stage.innerHTML='';
-  $('#fname').textContent=name;['#save','#exp','#close'].forEach(q=>$(q).disabled=false);
+  $('#fname').textContent=name;['#save','#exp'].forEach(q=>$(q).disabled=false);
   for(let i=0;i<pdf.numPages;i++){
     const page=await pdf.getPage(i+1),vp1=page.getViewport({scale:1});
     const wrap=document.createElement('div');wrap.className='pg';
@@ -499,6 +493,7 @@ async function build(vectorOnly){
 $('#save').onclick=async()=>{
   if(document.activeElement&&document.activeElement.isContentEditable)document.activeElement.blur();
   if(!srcBytes)return;
+  const fmt=$('#exp').value;if(fmt!=='pdf')return exportAs(fmt);
   const btn=$('#save'),name=fileName.replace(/\.pdf$/i,'')+' (edited).pdf';
   let handle=null;
   // Ask where to save FIRST, while the click still counts as a user gesture.
@@ -519,7 +514,7 @@ $('#save').onclick=async()=>{
       toast('Downloaded '+name+' to your Downloads folder.'+note,4500);
     }
   }catch(e){toast('Could not save: '+((e&&e.message)||'unknown error'),5000)}
-  finally{btn.disabled=false;$('#save span').textContent='Save edited PDF'}
+  finally{btn.disabled=false;$('#save span').textContent='Save'}
 };
 
 /* ---------- converting / printing ---------- */
@@ -569,25 +564,17 @@ function plainText(){
   });
   return out.join('\n\n--- page break ---\n\n');
 }
-$('#exp').onchange=async e=>{
-  const v=e.target.value;e.target.value='';if(!v||!srcBytes)return;
-  if(document.activeElement&&document.activeElement.isContentEditable)document.activeElement.blur();
-  let win=null;if(v==='print')win=window.open('','_blank');
-  const sel=$('#exp'),btn=$('#save');sel.disabled=btn.disabled=true;
+async function exportAs(v){
+  const sel=$('#exp'),btn=$('#save'),label=$('#save span');
+  sel.disabled=btn.disabled=true;label.textContent='Preparing…';
   try{
     toast('Preparing… large documents can take a moment.',60000);
     if(v==='docx'){const {pages:pg}=await renderEdited(2.5,'image/jpeg',.92);saveBlob(await docxBlob(pg),baseName()+'.docx');toast('Saved '+baseName()+'.docx. Each page keeps its exact look; text inside is not editable in Word.',6000)}
     else if(v==='png'){const {pages:pg}=await renderEdited(2.5,'image/png');const z=new JSZip();pg.forEach((p,i)=>z.file(baseName()+' - page '+String(i+1).padStart(2,'0')+'.png',p.data));saveBlob(await z.generateAsync({type:'blob',compression:'STORE'}),baseName()+' (pages).zip');toast('Downloaded one PNG per page in a zip.',4500)}
     else if(v==='txt'){saveBlob(new Blob([plainText()],{type:'text/plain;charset=utf-8'}),baseName()+'.txt');toast('Downloaded plain text (reading order is approximate).',4500)}
-    else if(v==='print'){
-      const {bytes}=await build(),u=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
-      if(win){win.location=u;toast('Opened the edited PDF in a new tab. Press Ctrl/Cmd+P there to print.',6000)}
-      else{saveBlob(new Blob([bytes],{type:'application/pdf'}),baseName()+' (edited).pdf');toast('Pop-up blocked, so the edited PDF was downloaded instead. Open it and print.',6000)}
-      setTimeout(()=>URL.revokeObjectURL(u),600000);
-    }
-  }catch(err){if(win)win.close();toast('Could not convert: '+((err&&err.message)||'unknown error'),5000)}
-  finally{sel.disabled=btn.disabled=false}
-};
+  }catch(err){toast('Could not convert: '+((err&&err.message)||'unknown error'),5000)}
+  finally{sel.disabled=btn.disabled=false;label.textContent='Save'}
+}
 
 setTool('select');syncControls();
 showEmpty();
