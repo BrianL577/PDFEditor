@@ -84,8 +84,7 @@ This is already implemented in `index.html` (search for `$('#save').onclick`). T
 
 **Tools and keyboard shortcuts:**
 - Select (V): drag to move. The red dot resizes a patch. Double-click text to edit it.
-- Erase area (R)
-- Erase image (I)
+- Erase (R): drag a box over anything, or click an outlined image to erase it whole.
 - Edit text (E): click existing text to replace it, click empty space to add new text, drag text to move it. Text is always drawn above erase patches.
 - Del deletes the selection, Ctrl/Cmd+Z undoes, Esc deselects.
 
@@ -104,7 +103,7 @@ Run these on the deployed site in desktop Chrome, then in Firefox or Safari.
 
 ## Known limits (tell the user; don't "fix" without asking)
 
-- **Erasing and flattening.** With "Remove erased content permanently" ticked (default), every page that has an erase patch is flattened to a 3x JPEG on save, so erased text and images are truly removed. Those pages lose selectable text and links. Untick it to keep pages as vector, where erase only covers content.
+- **Erasing is permanent.** Every page with an erase patch is flattened to a 3x JPEG on save, and the output is built as a brand-new PDF (untouched pages are copied across, links to other pages are dropped) so the erased page's original objects are not left in the file as hidden data. Verified by hashing the old page's content streams against the saved file. Flattened pages lose selectable text and links. There is no opt-out.
 - **Fonts:** new text uses only the 14 standard PDF fonts (Latin-1 characters only). A possible future feature is uploading a custom TTF or OTF file, using `@pdf-lib/fontkit` and `doc.embedFont(bytes)`.
 - **Edit text** skips rotated pages and slanted text. Erase and Add text still work there.
 - Files with a password have to be unlocked first.
@@ -116,3 +115,7 @@ Run these on the deployed site in desktop Chrome, then in Firefox or Safari.
 - **Page images:** one PNG per page, zipped.
 - **Plain text:** text of the document minus erased runs, plus edited/added text. Reading order is approximate.
 - Needs JSZip 3.10.1 from cdnjs (pinned, like the other libraries).
+
+## Start screen and saved session
+
+The app opens blank. The last PDF and its edits are saved automatically in the browser's IndexedDB (key `last` in database `pdf-touchup`) and reopened on the next visit. "Close" clears it. Nothing leaves the browser. The undo history is not restored.
